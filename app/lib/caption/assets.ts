@@ -2,7 +2,7 @@ import { itemMediaAssets } from "../media-display";
 import type { ArchiveItem, MediaAsset } from "../types";
 import { parseCaptionSpec } from "./types";
 
-/** Generated still shown on grids and the detail view. */
+/** Generated still shown on the home grid. */
 export function captionCoverAsset(item: ArchiveItem): MediaAsset | undefined {
   return itemMediaAssets(item)[0];
 }

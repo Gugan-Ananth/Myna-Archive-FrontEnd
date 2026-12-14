@@ -82,7 +82,7 @@ export function ImageGroupCarousel({
   useEffect(() => {
     const neighbors = [assets[safeIndex + 1], assets[safeIndex - 1]];
     for (const asset of neighbors) {
-      if (asset) prefetchMediaUrl(displayAssetSrc(asset));
+      if (asset) prefetchMediaUrl(detailAssetSrc(asset));
     }
   }, [assets, safeIndex]);
 

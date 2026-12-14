@@ -1,6 +1,9 @@
 import { cookies } from "next/headers";
 import { SESSION_COOKIE } from "../../../lib/auth/cookies";
-import { generateCaptionImage } from "../../../lib/caption/generate";
+import {
+  CaptionTooTallError,
+  generateCaptionImage,
+} from "../../../lib/caption/generate";
 import {
   MAX_CAPTION_STORY_CHARS,
   parseCaptionSpec,
@@ -103,7 +106,7 @@ export async function POST(request: Request): Promise<Response> {
 
     const file = form.get("image");
     const imageUrl = String(form.get("imageUrl") ?? "").trim();
-    let image: Buffer;
+    let image: Buffer | null = null;
     if (file instanceof File && file.size > 0) {
       if (file.size > MAX_IMAGE_BYTES) {
         throw new CaptionRenderError("The source image is too large.", 413);
@@ -111,7 +114,7 @@ export async function POST(request: Request): Promise<Response> {
       image = Buffer.from(await file.arrayBuffer());
     } else if (imageUrl) {
       image = await bufferFromUrl(imageUrl);
-    } else {
+    } else if (spec.figurePlacement !== "none") {
       throw new CaptionRenderError("Add a source image first.");
     }
 
@@ -127,6 +130,12 @@ export async function POST(request: Request): Promise<Response> {
       },
     });
   } catch (error) {
+    if (error instanceof CaptionTooTallError) {
+      return Response.json(
+        { message: error.message, code: error.code, statusCode: 400 },
+        { status: 400 },
+      );
+    }
     if (error instanceof CaptionRenderError) {
       return Response.json(
         { message: error.message, statusCode: error.status },

@@ -225,8 +225,9 @@ export function previewMediaSrc(item: ArchiveItem): string {
 }
 
 /**
- * Detail display ladder: a 480px preview paints first, then a viewport-sized
- * WebP replaces it. Originals (up to 50 MB) wait until the user zooms.
+ * Fallback detail URL when the original upload cannot be loaded.
+ * Bunny Optimizer is off, so these query params do not resize the file.
+ * The zoom viewer promotes from the preview straight to `detailAssetSrc`.
  */
 export function displayAssetSrc(asset: MediaAsset): string {
   return withBunnyResize(originalMediaUrl(asset.mediaUrl), {
@@ -248,7 +249,8 @@ export function displayMediaSrc(item: ArchiveItem): string {
 }
 
 /**
- * Full uploaded file (jpg/png/…). Only for zoom / download — not first paint.
+ * Full uploaded file (jpg/png/…). The detail viewer swaps to this after the
+ * low-res preview paints. Also used for download.
  */
 export function detailMediaSrc(item: ArchiveItem): string {
   return originalMediaUrl(item.mediaUrl);

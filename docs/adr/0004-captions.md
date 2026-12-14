@@ -6,6 +6,10 @@ Date: 2026-09-11
 
 Accepted
 
+## Update
+
+2026-12-12: opening a caption shows the HTML poster, and zoom scales that poster. The home grid still shows the generated PNG. Layout is stored Caption Spec options. Edit rebuilds the poster from the story and those options and replaces the still.
+
 ## Context
 
 The Add chooser already splits kinds of work. Bondage captions are not photos: the user supplies a source image and a story, the site applies a layout template, and the result is a single still. The still must remain editable from the original story and template.

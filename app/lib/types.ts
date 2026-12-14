@@ -139,7 +139,7 @@ export const MAX_STORY_CHARACTERS = 40;
 /** Max story `bodyHtml` characters. Must match backend `MAX_STORY_BODY_CHARS`. */
 export const MAX_STORY_BODY_CHARS = 200_000;
 
-export type { CaptionSpec, CaptionTemplate } from "./caption/types";
+export type { CaptionSpec } from "./caption/types";
 export {
   MAX_CAPTION_STORY_CHARS,
   CAPTION_ASSET_COUNT,

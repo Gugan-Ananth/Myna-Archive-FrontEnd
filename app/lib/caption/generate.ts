@@ -1,14 +1,17 @@
+import type { ReactNode } from "react";
 import { captionSatoriFonts } from "./fonts";
 import {
-  canvasHeightForContent,
-  fitCaptionLayout,
-  geometryAtHeight,
-  type CaptionGeometry,
-} from "./geometry";
-import { CaptionLayout, CaptionStoryProbe } from "./templates";
+  buildCaptionLayout,
+  captionFrame,
+  isCaptionExportTooTall,
+  storyBlocks,
+  type CaptionSourceSize,
+  type MeasuredHeights,
+} from "./measures";
+import { CaptionMeasureSheet, CaptionPoster } from "./poster";
 import {
-  CAPTION_MAX_HEIGHT,
-  CAPTION_MIN_HEIGHT,
+  CAPTION_EXPORT_SCALE,
+  CAPTION_MAX_EXPORT_HEIGHT,
   normalizeCaptionStory,
   parseCaptionSpec,
   type CaptionSpec,
@@ -23,7 +26,7 @@ async function loadSatori() {
 }
 
 export type GenerateCaptionInput = {
-  image: Buffer;
+  image: Buffer | null;
   story: string;
   spec: CaptionSpec | unknown;
 };
@@ -33,6 +36,33 @@ export type GenerateCaptionResult = {
   width: number;
   height: number;
 };
+
+export class CaptionTooTallError extends Error {
+  readonly code = "caption-too-tall";
+
+  constructor() {
+    super("This story is too long for one poster.");
+    this.name = "CaptionTooTallError";
+  }
+}
+
+type SatoriNode = {
+  width: number;
+  height: number;
+  props?: Record<string, unknown> | null;
+};
+
+type SatoriFont = Awaited<ReturnType<typeof captionSatoriFonts>>[number];
+
+type SatoriRender = (
+  element: ReactNode,
+  options: {
+    width: number;
+    height: number;
+    fonts: SatoriFont[];
+    onNodeDetected?: (node: SatoriNode) => void;
+  },
+) => Promise<string>;
 
 async function prepareImage(
   input: Buffer,
@@ -51,53 +81,101 @@ async function prepareImage(
   return `data:image/png;base64,${resized.toString("base64")}`;
 }
 
-function satoriContentHeight(svg: string, fallback: number): number {
-  const mask = svg.match(
-    /<mask id="satori_om-id"><rect [^>]*height="([\d.]+)"/,
-  );
-  if (!mask) return fallback;
-  const height = Number(mask[1]);
-  return Number.isFinite(height) && height > 0 ? Math.ceil(height) : fallback;
+function attr(props: Record<string, unknown>, name: string): unknown {
+  return props[name];
 }
 
-async function refineCaptionHeight(
-  satori: Awaited<ReturnType<typeof loadSatori>>,
-  fonts: Awaited<ReturnType<typeof captionSatoriFonts>>,
+function blockIndex(value: unknown): number {
+  if (typeof value === "number" && Number.isInteger(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isInteger(parsed)) return parsed;
+  }
+  return -1;
+}
+
+async function measureStory(
+  satori: SatoriRender,
+  fonts: SatoriFont[],
   spec: CaptionSpec,
   story: string,
-  geometry: CaptionGeometry,
-): Promise<CaptionGeometry> {
-  if (spec.template === "text-overlay") return geometry;
-  const probeWidth =
-    spec.template === "polaroid"
-      ? Math.max(40, geometry.text.width)
-      : Math.max(40, geometry.text.width - geometry.padding * 2);
-  const svg = await satori(
-    CaptionStoryProbe({
-      story,
+  source: CaptionSourceSize,
+): Promise<MeasuredHeights> {
+  const frame = captionFrame(spec, CAPTION_EXPORT_SCALE, source);
+  const blocks = storyBlocks(story);
+  const lineCount = blocks.filter((block) => block.kind === "line").length;
+  const full = blocks.map(() => 0);
+  const narrow = frame.narrowWidth != null ? blocks.map(() => 0) : null;
+  let title = 0;
+  let subtitle = 0;
+  let sawLine = false;
+  let sawTitle = false;
+  let sawSubtitle = false;
+
+  if (lineCount === 0 && !spec.title && !spec.subtitle) {
+    return { full, narrow, title, subtitle };
+  }
+
+  const probe = buildCaptionLayout({
+    spec,
+    story,
+    source,
+    scale: CAPTION_EXPORT_SCALE,
+    measured: null,
+  });
+  const probeWidth = frame.fullWidth + (frame.narrowWidth ?? 0);
+
+  await satori(
+    CaptionMeasureSheet({
       spec,
-      fontSize: geometry.fontSize,
-      width: probeWidth,
+      blocks,
+      layout: probe,
+      fullWidth: frame.fullWidth,
+      narrowWidth: frame.narrowWidth,
+      engine: "satori",
     }),
     {
-      width: probeWidth,
-      height: CAPTION_MAX_HEIGHT,
+      width: Math.max(1, probeWidth),
+      height: CAPTION_MAX_EXPORT_HEIGHT,
       fonts,
+      onNodeDetected(node) {
+        const props = node.props ?? {};
+        const height = Number(node.height);
+        const finite = Number.isFinite(height) && height > 0;
+        if (attr(props, "data-caption-title") != null) {
+          sawTitle = true;
+          if (finite) title = height;
+        }
+        if (attr(props, "data-caption-subtitle") != null) {
+          sawSubtitle = true;
+          if (finite) subtitle = height;
+        }
+        const index = blockIndex(attr(props, "data-caption-block"));
+        const scope = attr(props, "data-caption-scope");
+        if (index < 0 || index >= blocks.length) return;
+        if (blocks[index]?.kind !== "line") return;
+        if (scope !== "full" && scope !== "narrow") return;
+        sawLine = true;
+        const target = scope === "full" ? full : narrow;
+        if (target && finite) target[index] = height;
+      },
     },
   );
-  const contentHeight = satoriContentHeight(
-    svg,
-    geometry.text.height -
-      (spec.template === "polaroid" ? 0 : geometry.padding * 2),
+
+  if (lineCount > 0 && !sawLine) {
+    throw new Error("Could not compose this caption.");
+  }
+  if (spec.title && !sawTitle) {
+    throw new Error("Could not compose this caption.");
+  }
+  if (spec.subtitle && !sawSubtitle) {
+    throw new Error("Could not compose this caption.");
+  }
+  const tooTallLine = [...full, ...(narrow ?? [])].some((height) =>
+    isCaptionExportTooTall(height),
   );
-  const height = Math.min(
-    CAPTION_MAX_HEIGHT,
-    Math.max(
-      CAPTION_MIN_HEIGHT,
-      canvasHeightForContent(spec.template, spec.padding, contentHeight),
-    ),
-  );
-  return geometryAtHeight(spec, height, geometry.fontSize);
+  if (tooTallLine) throw new CaptionTooTallError();
+  return { full, narrow, title, subtitle };
 }
 
 export async function generateCaptionImage(
@@ -106,41 +184,53 @@ export async function generateCaptionImage(
   const spec = parseCaptionSpec(input.spec);
   const story = normalizeCaptionStory(input.story);
   const sharp = await loadSharp();
-  const satori = await loadSatori();
-  const meta = await sharp(input.image).rotate().metadata();
-  let geometry = fitCaptionLayout(spec, story, {
-    width: meta.width ?? spec.width,
-    height: meta.height ?? spec.height,
-  });
-  const fonts = await captionSatoriFonts(spec.fontFamily);
-  geometry = await refineCaptionHeight(satori, fonts, spec, story, geometry);
-  const fittedSpec: CaptionSpec = {
-    ...spec,
-    width: geometry.width,
-    height: geometry.height,
-    fontSize: geometry.fontSize,
-  };
+  const satori = (await loadSatori()) as unknown as SatoriRender;
+  let source: CaptionSourceSize = null;
+  if (input.image) {
+    const meta = await sharp(input.image).rotate().metadata();
+    if (meta.width && meta.height) {
+      source = { width: meta.width, height: meta.height };
+    }
+  } else if (spec.sourceWidth && spec.sourceHeight) {
+    source = { width: spec.sourceWidth, height: spec.sourceHeight };
+  }
 
-  const imageSrc = await prepareImage(
-    input.image,
-    geometry.image.width,
-    geometry.image.height,
-  );
+  const fonts = await captionSatoriFonts(spec.fontFamily);
+  const measured = await measureStory(satori, fonts, spec, story, source);
+  const layout = buildCaptionLayout({
+    spec,
+    story,
+    source,
+    scale: CAPTION_EXPORT_SCALE,
+    measured,
+  });
+  if (isCaptionExportTooTall(layout.height)) throw new CaptionTooTallError();
+
+  let figureUrl: string | null = null;
+  if (input.image && layout.figure) {
+    figureUrl = await prepareImage(
+      input.image,
+      layout.figure.width,
+      layout.figure.height,
+    );
+  }
 
   const svg = await satori(
-    CaptionLayout({
-      imageSrc,
-      story,
-      spec: fittedSpec,
-      geometry,
+    CaptionPoster({
+      spec,
+      layout,
+      figureUrl,
+      engine: "satori",
     }),
     {
-      width: geometry.width,
-      height: geometry.height,
+      width: layout.width,
+      height: layout.height,
       fonts,
     },
   );
 
-  const png = await sharp(Buffer.from(svg)).png({ compressionLevel: 8 }).toBuffer();
-  return { png, width: geometry.width, height: geometry.height };
+  const png = await sharp(Buffer.from(svg))
+    .png({ compressionLevel: 8 })
+    .toBuffer();
+  return { png, width: layout.width, height: layout.height };
 }

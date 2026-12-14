@@ -16,11 +16,11 @@ import { ImageCopyMenu, useImageCopyMenu } from "./image-copy-menu";
 type Mode = "contain" | "fill-width";
 
 type ImageZoomViewerProps = {
-  /** Viewport-sized Bunny derivative, loaded after the low-res preview. */
+  /** Fallback if the original upload fails to load. */
   src: string;
-  /** 480px Bunny derivative shown immediately while `src` decodes. */
+  /** Low-res still shown immediately. The same frame as the grid thumbnail. */
   previewSrc?: string;
-  /** Original upload; fetched only after the user zooms beyond the display size. */
+  /** Full-quality upload. Replaces the preview automatically once it decodes. */
   originalSrc?: string;
   alt: string;
   className?: string;
@@ -131,14 +131,17 @@ export function ImageZoomViewer({
   const attemptedSrcRef = useRef<Set<string>>(new Set());
 
   const isZoomed = mode !== "contain";
-  const needsOriginal = extraScale > MIN_EXTRA;
+  const openingSrc = previewSrc || src;
+  // Full upload when the caller has one. `src` is only the upgrade when no
+  // original was provided. If the preview is already that file, do not swap.
+  const fullSrc = originalSrc || src;
 
   useEffect(() => {
     activeSrcRef.current = activeSrc;
   }, [activeSrc]);
 
   // A cached image can finish before React receives its load event. Check the
-  // DOM once after mount so the display promotion still starts in that case.
+  // DOM once after mount so the full-quality swap still starts in that case.
   useEffect(() => {
     if (!previewSrc) return;
     const frame = window.requestAnimationFrame(() => {
@@ -147,23 +150,22 @@ export function ImageZoomViewer({
     return () => window.cancelAnimationFrame(frame);
   }, [previewSrc]);
 
-  // Decode the viewport-sized file off-screen, then swap over the cached thumb.
-  // This is intentionally not registered with the global loading overlay: the
-  // low-res image is already usable while this background promotion runs.
+  // Paint the grid-quality still first, then replace it with the full file.
+  // Zoom does not gate this: pinch and the zoom controls act on whatever is
+  // showing, and the sharper file takes over as soon as it has decoded.
   useEffect(() => {
-    const opening = previewSrc || src;
-    if (!src || src === opening || !previewReady) return;
+    if (!fullSrc || fullSrc === openingSrc || !previewReady) return;
+    if (fullSrc === activeSrcRef.current) return;
 
     let cancelled = false;
-    let timer: number | null = null;
-    const loadDisplay = () => {
+    const timer = window.setTimeout(() => {
       if (cancelled) return;
       const img = new Image();
       img.decoding = "async";
-      img.fetchPriority = "low";
+      img.fetchPriority = "high";
       const reveal = () => {
-        if (cancelled || activeSrcRef.current === originalSrc) return;
-        setActiveSrc(src);
+        if (cancelled) return;
+        setActiveSrc(fullSrc);
         setLoaded(true);
       };
       img.onload = () => {
@@ -174,49 +176,24 @@ export function ImageZoomViewer({
         }
       };
       img.onerror = () => {
-        // Keep the already-visible preview when the optimized derivative is
-        // unavailable. A later interaction can still retry via the browser.
+        if (cancelled || !src || src === fullSrc || src === openingSrc) return;
+        const fallback = new Image();
+        fallback.decoding = "async";
+        fallback.onload = () => {
+          if (cancelled) return;
+          setActiveSrc(src);
+          setLoaded(true);
+        };
+        fallback.src = src;
       };
-      img.src = src;
-    };
+      img.src = fullSrc;
+    }, 120);
 
-    // Give the browser one paint for the 480px image before competing for
-    // bandwidth with the larger derivative.
-    timer = window.setTimeout(loadDisplay, 120);
     return () => {
       cancelled = true;
-      if (timer !== null) window.clearTimeout(timer);
+      window.clearTimeout(timer);
     };
-  }, [originalSrc, previewReady, previewSrc, src]);
-
-  // Original bytes only when the user actually zooms beyond the display size.
-  // This is also a background promotion and must not block interaction with
-  // the already-rendered display derivative.
-  useEffect(() => {
-    if (!needsOriginal || !originalSrc) return;
-    if (originalSrc === activeSrcRef.current) return;
-    let cancelled = false;
-    const img = new Image();
-    img.decoding = "async";
-    img.fetchPriority = "low";
-    const reveal = () => {
-      if (!cancelled) setActiveSrc(originalSrc);
-    };
-    img.onload = () => {
-      if (typeof img.decode === "function") {
-        void img.decode().then(reveal).catch(reveal);
-      } else {
-        reveal();
-      }
-    };
-    img.onerror = () => {
-      // Keep the display derivative if the original is unavailable.
-    };
-    img.src = originalSrc;
-    return () => {
-      cancelled = true;
-    };
-  }, [needsOriginal, originalSrc]);
+  }, [fullSrc, openingSrc, previewReady, src]);
 
   useEffect(() => {
     onZoomChange?.(isZoomed);
@@ -619,7 +596,7 @@ export function ImageZoomViewer({
           }}
           onError={(event) => {
             attemptedSrcRef.current.add(activeSrc);
-            const next = [src, originalSrc, previewSrc].find(
+            const next = [originalSrc, src, previewSrc].find(
               (candidate): candidate is string =>
                 Boolean(candidate) &&
                 !attemptedSrcRef.current.has(candidate ?? ""),
