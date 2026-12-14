@@ -60,21 +60,48 @@ export function normalizeCaptionStory(story: string): string {
   return story.replace(/\r\n/g, "\n").trim();
 }
 
-export type CaptionPaletteId = "paper" | "ink";
+export const CAPTION_PALETTE_IDS = ["paper", "ink", "sage", "rose", "ocean", "plum"] as const;
+export type CaptionPaletteId = (typeof CAPTION_PALETTE_IDS)[number];
 
 export const CAPTION_PALETTES: Record<
   CaptionPaletteId,
-  { text: string; ground: string; panel: string }
+  { text: string; ground: string; panel: string; swatch: string }
 > = {
   paper: {
+    swatch: "#e4cfc0",
     text: "#3a2418",
     ground: "linear-gradient(to bottom, #f6f0e6, #e4c4ae)",
     panel: "rgba(246, 240, 230, 0.92)",
   },
   ink: {
+    swatch: "#2a2433",
     text: "#f3eefc",
     ground: "#121018",
     panel: "rgba(18, 16, 24, 0.82)",
+  },
+  sage: {
+    text: "#183b30",
+    ground: "linear-gradient(to bottom, #eff6e9, #bed7c6)",
+    panel: "#e4f0dd",
+    swatch: "#bed7c6",
+  },
+  rose: {
+    text: "#582539",
+    ground: "linear-gradient(to bottom, #fff2ed, #efc4ce)",
+    panel: "#fce5e5",
+    swatch: "#efc4ce",
+  },
+  ocean: {
+    text: "#e1faff",
+    ground: "linear-gradient(to bottom, #17495e, #0b2039)",
+    panel: "#102d45",
+    swatch: "#17495e",
+  },
+  plum: {
+    text: "#fff0fa",
+    ground: "linear-gradient(to bottom, #532d55, #241329)",
+    panel: "#351e3e",
+    swatch: "#532d55",
   },
 };
 
@@ -94,7 +121,7 @@ export type CaptionSpec = {
   figureScale: CaptionFigureScale;
   /** Bunny Storage path of the original photo. Empty when the poster has no figure. */
   sourcePublicId: string;
-  /** Derived CDN URL for the original photo. Omitted on save when a new file is uploaded. */
+  /** Derived by the backend for display. Never submitted for rendering. */
   sourceMediaUrl?: string;
   sourceWidth: number | null;
   sourceHeight: number | null;
@@ -243,7 +270,7 @@ function parseV2(input: Record<string, unknown>): CaptionSpec {
   return {
     version: 2,
     width: CAPTION_DESIGN_WIDTH,
-    palette: oneOf(input.palette, ["paper", "ink"] as const, "paper"),
+    palette: oneOf(input.palette, CAPTION_PALETTE_IDS, "paper"),
     fontFamily: isCaptionFont(input.fontFamily)
       ? input.fontFamily
       : DEFAULT_CAPTION_SPEC.fontFamily,

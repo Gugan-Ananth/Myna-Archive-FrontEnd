@@ -83,7 +83,6 @@ const FIGURE: Record<CaptionFigureScale, FigureStep> = {
 };
 
 const CHAR_EM = 0.55;
-const OVERLAY_PHOTO_BAND = 160;
 const POLAROID_MAX_H = 860;
 const FALLBACK_ASPECT = 4 / 3;
 
@@ -562,11 +561,12 @@ export function buildCaptionLayout(input: {
     const bodyHeight = sumRange(blocks, full, 0, blocks.length, gap);
     const titleToNext = titles.total > 0 && bodyHeight > 0 ? frame.titleGap : 0;
     const panelHeight = pad + titles.total + titleToNext + bodyHeight + pad;
-    const aspectHeight = px(frame.sheetWidth * sourceAspect(input.source));
-    const height = Math.max(
-      aspectHeight,
-      panelHeight + px(OVERLAY_PHOTO_BAND * input.scale),
-    );
+    // Reserve a separate panel so even a long story leaves the entire photo visible.
+    const photoHeight = Math.max(1, Math.min(
+      px(frame.sheetWidth * sourceAspect(input.source)),
+      px(2 * frame.sheetWidth),
+    ));
+    const height = photoHeight + panelHeight;
     return baseLayout(
       frame,
       [],
@@ -574,7 +574,7 @@ export function buildCaptionLayout(input: {
       blocks,
       0,
       0,
-      { width: frame.sheetWidth, height },
+      { width: frame.sheetWidth, height: photoHeight },
       {
         height,
         titleToNext,

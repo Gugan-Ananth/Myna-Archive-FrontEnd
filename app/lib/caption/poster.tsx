@@ -23,8 +23,6 @@ type PosterProps = {
   showPlaceholder?: boolean;
 };
 
-const PLACEHOLDER = { paper: "#e4cfc0", ink: "#2a2433" } as const;
-
 function fontFamily(spec: CaptionSpec, engine: PosterEngine): string {
   return engine === "satori"
     ? CAPTION_SATORI_FONT
@@ -34,7 +32,7 @@ function fontFamily(spec: CaptionSpec, engine: PosterEngine): string {
 function groundStyle(spec: CaptionSpec): CSSProperties {
   const ground = CAPTION_PALETTES[spec.palette].ground;
   if (ground.startsWith("linear-gradient")) {
-    return { backgroundColor: "#f6f0e6", backgroundImage: ground };
+    return { backgroundColor: CAPTION_PALETTES[spec.palette].swatch, backgroundImage: ground };
   }
   return { backgroundColor: ground };
 }
@@ -207,7 +205,7 @@ export function StoryColumn({
             alignItems: "flex-start",
             width,
             flexShrink: 0,
-            height: block.kind === "gap" ? layout.blockGap : undefined,
+            ...(block.kind === "gap" ? { height: layout.blockGap } : {}),
           }}
         >
           {block.kind === "line" ? (
@@ -262,8 +260,9 @@ function FigureBox({
     height: box.height,
     overflow: "hidden",
     flexShrink: 0,
-    backgroundColor:
-      !url && showPlaceholder ? PLACEHOLDER[spec.palette] : undefined,
+    ...(!url && showPlaceholder
+      ? { backgroundColor: CAPTION_PALETTES[spec.palette].swatch }
+      : {}),
   };
   if (!url) return <div style={style} />;
   return (
@@ -277,7 +276,7 @@ function FigureBox({
         style={{
           width: box.width,
           height: box.height,
-          objectFit: "cover",
+          objectFit: "contain",
         }}
       />
     </div>
@@ -425,37 +424,24 @@ export function CaptionPoster({
     return (
       <div
         style={{
-          position: "relative",
+          display: "flex",
+          flexDirection: "column",
           width: layout.width,
           height: layout.height,
           overflow: "hidden",
           ...groundStyle(spec),
         }}
       >
+        {layout.figure ? (
+          <FigureBox
+            box={layout.figure}
+            url={figureUrl}
+            spec={spec}
+            showPlaceholder={showPlaceholder}
+          />
+        ) : null}
         <div
           style={{
-            display: "flex",
-            position: "absolute",
-            top: 0,
-            left: 0,
-            width: layout.width,
-            height: layout.height,
-          }}
-        >
-          {layout.figure ? (
-            <FigureBox
-              box={layout.figure}
-              url={figureUrl}
-              spec={spec}
-              showPlaceholder={showPlaceholder}
-            />
-          ) : null}
-        </div>
-        <div
-          style={{
-            position: "absolute",
-            left: 0,
-            top: Math.max(0, layout.height - layout.panelHeight),
             width: layout.width,
             height: layout.panelHeight,
             backgroundColor: CAPTION_PALETTES[spec.palette].panel,

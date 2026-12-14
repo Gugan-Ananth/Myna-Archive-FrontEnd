@@ -16,7 +16,6 @@ import {
   createUploadSignature,
   deleteArchiveItem,
   updateArchiveItem,
-  type CreateMediaAssetInput,
 } from "../lib/api";
 import { captionSourceFromItem } from "../lib/caption/assets";
 import {
@@ -28,7 +27,8 @@ import {
 import {
   CAPTION_ALIGNS,
   CAPTION_BODY_STYLES,
-  CAPTION_DESIGN_WIDTH,
+  CAPTION_PALETTES,
+  CAPTION_PALETTE_IDS,
   CAPTION_FIGURE_PLACEMENTS,
   CAPTION_FIGURE_SCALES,
   CAPTION_FONTS,
@@ -53,7 +53,6 @@ import {
   type CaptionTypeSize,
 } from "../lib/caption/types";
 import {
-  batchUploadPercent,
   isUploadAborted,
   uploadToBunny,
 } from "../lib/bunny-upload";
@@ -72,7 +71,6 @@ import {
   maxBytesFor,
   normalizeMime,
 } from "../lib/media-constraints";
-import { originalMediaUrl } from "../lib/media-display";
 import { CHOOSER_SCENE } from "../lib/stickers";
 import type { ArchiveItem } from "../lib/types";
 import { BackButton } from "./back-button";
@@ -92,12 +90,20 @@ type SubmitPhase =
   | "composing"
   | "signing"
   | "uploading"
-  | "saving"
   | "done"
   | "error";
 
 type CaptionEditorProps = {
   item?: ArchiveItem;
+};
+
+const PALETTE_LABEL: Record<CaptionPaletteId, MessageKey> = {
+  paper: "captionPalettePaper",
+  ink: "captionPaletteInk",
+  sage: "captionPaletteSage",
+  rose: "captionPaletteRose",
+  ocean: "captionPaletteOcean",
+  plum: "captionPalettePlum",
 };
 
 const PLACEMENT_LABEL: Record<CaptionFigurePlacement, MessageKey> = {
@@ -189,6 +195,7 @@ function sourceFromItem(item?: ArchiveItem): {
 export function CaptionEditor({ item }: CaptionEditorProps) {
   const { t } = useI18n();
   const router = useRouter();
+  const selectedFile = useRef<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const stashedFiles = useStashedCreateFiles("captions");
@@ -224,7 +231,6 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
   const [tags, setTags] = useState<string[]>(item?.tags ?? []);
   const [phase, setPhase] = useState<SubmitPhase>("idle");
   const [uploadPercent, setUploadPercent] = useState(0);
-  const [uploadLabel, setUploadLabel] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -233,8 +239,7 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
   const savingBusy =
     phase === "composing" ||
     phase === "signing" ||
-    phase === "uploading" ||
-    phase === "saving";
+    phase === "uploading";
   const busy = savingBusy || deleting;
   const hasSource = Boolean(sourceFile || sourcePublicId);
   const palette = captionPaletteId(spec);
@@ -259,12 +264,14 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
   function setSourceFromFile(file: File) {
     if (sourcePreview.startsWith("blob:")) URL.revokeObjectURL(sourcePreview);
     const previewUrl = URL.createObjectURL(file);
+    selectedFile.current = file;
+    setSourceMeta(null);
     setSourceFile(file);
     setSourcePreview(previewUrl);
     setSourcePublicId("");
     setComposerOpen(true);
     void captureImageDisplayMetadata(file).then((meta) => {
-      setSourceMeta(meta);
+      if (selectedFile.current === file) setSourceMeta(meta);
     });
   }
 
@@ -304,67 +311,6 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stash hand-off
   }, [stashedFiles]);
-
-  async function composePng(signal: AbortSignal): Promise<File> {
-    const form = new FormData();
-    form.set("story", story.trim());
-    form.set("spec", JSON.stringify(spec));
-    if (spec.figurePlacement !== "none") {
-      if (sourceFile) {
-        form.set("image", sourceFile);
-      } else if (sourcePreview) {
-        form.set("imageUrl", originalMediaUrl(sourcePreview));
-      } else {
-        throw new Error(t("captionNeedImage"));
-      }
-    }
-    const response = await fetch("/api/caption/render", {
-      method: "POST",
-      body: form,
-      signal,
-    });
-    if (!response.ok) {
-      let message = t("captionComposeFailed");
-      try {
-        const body = (await response.json()) as {
-          message?: string;
-          code?: string;
-        };
-        if (body.code === "caption-too-tall") message = t("captionStoryTooTall");
-        else if (body.message) message = body.message;
-      } catch {
-        /* keep fallback */
-      }
-      throw new Error(message);
-    }
-    const blob = await response.blob();
-    return new File([blob], "caption.png", { type: "image/png" });
-  }
-
-  async function uploadImage(
-    file: File,
-    signal: AbortSignal,
-    onProgress: (percent: number) => void,
-  ): Promise<CreateMediaAssetInput> {
-    const signature = await createUploadSignature({
-      mediaType: "image",
-      mimeType: file.type || "image/png",
-      byteSize: file.size,
-      fileName: file.name,
-    });
-    const uploaded = await uploadToBunny(file, signature, {
-      signal,
-      onProgress: (progress) => onProgress(progress.percent),
-    });
-    const meta = await captureImageDisplayMetadata(file);
-    return {
-      publicId: uploaded.publicId,
-      resourceType: "image",
-      width: meta?.width,
-      height: meta?.height,
-      blurHash: meta?.blurHash || undefined,
-    };
-  }
 
   const sourceSize =
     sourceMeta && sourceMeta.width > 0 && sourceMeta.height > 0
@@ -424,60 +370,33 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
     setError(null);
 
     try {
+      let publicId = sourcePublicId;
+      if (sourceFile && !publicId) {
+        setPhase("signing");
+        setUploadPercent(0);
+        const signature = await createUploadSignature(
+          {
+            mediaType: "image",
+            mimeType: normalizeMime(sourceFile.type, sourceFile.name),
+            byteSize: sourceFile.size,
+            fileName: sourceFile.name,
+          },
+          { signal: controller.signal },
+        );
+        setPhase("uploading");
+        const uploaded = await uploadToBunny(sourceFile, signature, {
+          signal: controller.signal,
+          onProgress: ({ percent }) => setUploadPercent(Math.round(percent * 0.8)),
+        });
+        publicId = uploaded.publicId;
+        // Retain the completed upload if rendering fails and the user retries.
+        setSourcePublicId(publicId);
+      }
+      controller.signal.throwIfAborted();
+      if (needsPhoto && !publicId) throw new Error(t("captionNeedImage"));
+
       setPhase("composing");
-      setUploadLabel(t("captionComposing"));
-      setUploadPercent(8);
-      const generated = await composePng(controller.signal);
-
-      setPhase("signing");
-      setUploadLabel(t("preparingUpload"));
-      setUploadPercent(18);
-
-      setPhase("uploading");
-      let nextSourcePublicId = sourcePublicId;
-      let nextSourceWidth = sourceMeta?.width || null;
-      let nextSourceHeight = sourceMeta?.height || null;
-      let composed: CreateMediaAssetInput;
-      if (sourceFile) {
-        setUploadLabel(t("uploadingMedia"));
-        const source = await uploadImage(
-          sourceFile,
-          controller.signal,
-          (percent) => {
-            setUploadPercent(batchUploadPercent(0, 2, percent));
-          },
-        );
-        nextSourcePublicId = source.publicId;
-        nextSourceWidth = source.width ?? nextSourceWidth;
-        nextSourceHeight = source.height ?? nextSourceHeight;
-        composed = await uploadImage(
-          generated,
-          controller.signal,
-          (percent) => {
-            setUploadPercent(batchUploadPercent(1, 2, percent));
-          },
-        );
-      } else {
-        composed = await uploadImage(
-          generated,
-          controller.signal,
-          (percent) => {
-            setUploadPercent(percent);
-          },
-        );
-      }
-
-      if (placementNeedsPhoto(spec.figurePlacement) && !nextSourcePublicId) {
-        throw new Error(t("captionNeedImage"));
-      }
-
-      setPhase("saving");
-      setUploadLabel(t("savingToArchive"));
-      setUploadPercent(100);
-      const keepSourceUrl =
-        !sourceFile &&
-        nextSourcePublicId === existing.publicId &&
-        Boolean(sourcePreview);
+      setUploadPercent(80);
       const payload = {
         name: name.trim(),
         tags,
@@ -485,40 +404,26 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
         secondaryRating: secondaryRatingOf(secondaryRating),
         description: description.trim() || undefined,
         bodyHtml: story.trim(),
+        renderCaption: true as const,
         captionSpec: {
-          version: 2,
-          width: CAPTION_DESIGN_WIDTH,
-          palette: spec.palette,
-          fontFamily: spec.fontFamily,
-          typeSize: spec.typeSize,
-          padding: spec.padding,
-          title: spec.title,
-          subtitle: spec.subtitle,
-          titleAlign: spec.titleAlign,
-          bodyStyle: spec.bodyStyle,
-          bodyAlign: spec.bodyAlign,
-          figurePlacement: spec.figurePlacement,
-          figureScale: spec.figureScale,
-          sourcePublicId: nextSourcePublicId,
-          sourceMediaUrl: keepSourceUrl ? sourcePreview : "",
-          sourceWidth: nextSourceWidth,
-          sourceHeight: nextSourceHeight,
-        } satisfies CaptionSpec,
-        assets: [composed],
+          ...spec,
+          sourcePublicId: publicId,
+          sourceMediaUrl: undefined,
+          sourceWidth: sourceMeta?.width ?? null,
+          sourceHeight: sourceMeta?.height ?? null,
+        },
       };
 
       if (item) {
         await updateArchiveItem(item.id, payload);
+        setPhase("done");
         abortRef.current = null;
         router.push(`/item/${item.id}`);
         router.refresh();
         return;
       }
 
-      await createArchiveItem(
-        { mediaType: "caption", ...payload },
-        { signal: controller.signal },
-      );
+      await createArchiveItem({ mediaType: "caption", ...payload });
       setPhase("done");
       abortRef.current = null;
       router.push("/?view=captions&created=1");
@@ -526,13 +431,14 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
       if (isUploadAborted(err) || controller.signal.aborted) {
         setPhase("idle");
         setUploadPercent(0);
-        setUploadLabel("");
         setError(t("uploadCancelled"));
         abortRef.current = null;
         return;
       }
       setPhase("error");
-      if (err instanceof ApiError) {
+      if (err instanceof ApiError && err.code === "caption-too-tall") {
+        setError(t("captionStoryTooTall"));
+      } else if (err instanceof ApiError) {
         setError(
           err.details.length > 1 ? err.details.join(" · ") : err.message,
         );
@@ -600,12 +506,9 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
   }
 
   const progressTitle =
-    phase === "saving"
-      ? t("savingToArchive")
-      : phase === "composing"
-        ? t("captionComposing")
-        : uploadLabel ||
-          (phase === "signing" ? t("preparingUpload") : t("uploadingMedia"));
+    phase === "composing"
+      ? t("captionComposing")
+      : phase === "signing" ? t("preparingUpload") : t("uploadingMedia");
 
   return (
     <div
@@ -907,12 +810,13 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
                   {t("captionPalette")}
                 </legend>
                 <div className="flex flex-wrap gap-2">
-                  {(["paper", "ink"] as CaptionPaletteId[]).map((id) => {
+                  {CAPTION_PALETTE_IDS.map((id) => {
                     const active = palette === id;
                     return (
                       <button
                         key={id}
                         type="button"
+                        aria-pressed={active}
                         disabled={busy}
                         onClick={() =>
                           setSpec((current) => specWithPalette(current, id))
@@ -924,9 +828,12 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
                             : "border border-border bg-surface text-foreground hover:bg-accent-soft hover:text-primary",
                         ].join(" ")}
                       >
-                        {id === "paper"
-                          ? t("captionPalettePaper")
-                          : t("captionPaletteInk")}
+                        <span
+                          aria-hidden="true"
+                          className="mr-1.5 inline-block size-3 rounded-full border border-current/30 align-middle"
+                          style={{ background: CAPTION_PALETTES[id].ground }}
+                        />
+                        {t(PALETTE_LABEL[id])}
                       </button>
                     );
                   })}
@@ -1053,7 +960,7 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
         open={savingBusy}
         title={progressTitle}
         percent={uploadPercent}
-        onCancel={() => abortRef.current?.abort()}
+        onCancel={phase === "composing" ? undefined : () => abortRef.current?.abort()}
       />
       {item ? (
         <ConfirmDialog

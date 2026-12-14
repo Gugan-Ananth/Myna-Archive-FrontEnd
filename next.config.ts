@@ -1,16 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["sharp", "satori"],
-  // sharp 0.35+ native libvips files are often dropped from the Vercel
-  // serverless trace (Turbopack). Pin the linux binaries into the two
-  // routes that import sharp, plus caption fonts read from disk at runtime.
+  serverExternalPackages: ["sharp"],
+  // Include native libvips binaries for thumbnail generation on Vercel.
   outputFileTracingIncludes: {
-    "/api/caption/render": [
-      "./app/lib/caption/fonts/**/*",
-      "./node_modules/@img/sharp-linux-x64/**/*",
-      "./node_modules/@img/sharp-libvips-linux-x64/**/*",
-    ],
     "/api/media/thumb": [
       "./node_modules/@img/sharp-linux-x64/**/*",
       "./node_modules/@img/sharp-libvips-linux-x64/**/*",
