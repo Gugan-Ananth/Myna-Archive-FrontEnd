@@ -486,7 +486,7 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
         description: description.trim() || undefined,
         bodyHtml: story.trim(),
         captionSpec: {
-          version: 2 as const,
+          version: 2,
           width: CAPTION_DESIGN_WIDTH,
           palette: spec.palette,
           fontFamily: spec.fontFamily,
@@ -503,7 +503,7 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
           sourceMediaUrl: keepSourceUrl ? sourcePreview : "",
           sourceWidth: nextSourceWidth,
           sourceHeight: nextSourceHeight,
-        },
+        } satisfies CaptionSpec,
         assets: [composed],
       };
 
