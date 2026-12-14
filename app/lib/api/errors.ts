@@ -2,16 +2,19 @@
 export class ApiError extends Error {
   readonly status: number;
   readonly details: string[];
+  readonly code?: string;
 
-  constructor(message: string, status: number, details: string[] = []) {
+  constructor(message: string, status: number, details: string[] = [], code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.details = details;
+    this.code = code;
   }
 }
 
 type NestErrorBody = {
+  code?: string;
   message?: string | string[];
   error?: string;
   statusCode?: number;
@@ -38,5 +41,5 @@ export async function parseApiError(response: Response): Promise<ApiError> {
     response.statusText ||
     `Request failed (${response.status})`;
 
-  return new ApiError(message, response.status, details);
+  return new ApiError(message, response.status, details, body?.code);
 }

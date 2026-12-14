@@ -156,6 +156,8 @@ export type CreateArchiveItemInput = {
   summary?: string;
   /** Layout options. Required when `mediaType` is `caption`. */
   captionSpec?: CaptionSpec;
+  /** Generate the sole cover from bodyHtml and captionSpec on the server. */
+  renderCaption?: true;
   seriesId?: string;
   chapterNumber?: number;
   /**
@@ -190,6 +192,8 @@ export type UpdateArchiveItemInput = {
   author?: string;
   summary?: string;
   captionSpec?: CaptionSpec;
+  /** Replace the generated cover only after rendering succeeds. */
+  renderCaption?: true;
   /** Series title. Only accepted on the series root. */
   seriesName?: string;
   /** Series synopsis. Only accepted on the series root. */
