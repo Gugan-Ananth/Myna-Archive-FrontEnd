@@ -1,12 +1,34 @@
-export const CAPTION_TEMPLATES = [
-  "side-by-side",
-  "image-top",
-  "image-bottom",
-  "text-overlay",
+export const CAPTION_FIGURE_PLACEMENTS = [
+  "corner-right",
+  "corner-left",
+  "corner-top-right",
+  "corner-top-left",
+  "band-top",
+  "band-bottom",
+  "column-left",
+  "column-right",
+  "overlay",
   "polaroid",
+  "none",
 ] as const;
 
-export type CaptionTemplate = (typeof CAPTION_TEMPLATES)[number];
+export type CaptionFigurePlacement =
+  (typeof CAPTION_FIGURE_PLACEMENTS)[number];
+
+export const CAPTION_FIGURE_SCALES = ["small", "medium", "large"] as const;
+export type CaptionFigureScale = (typeof CAPTION_FIGURE_SCALES)[number];
+
+export const CAPTION_PADDINGS = ["tight", "regular", "wide"] as const;
+export type CaptionPadding = (typeof CAPTION_PADDINGS)[number];
+
+export const CAPTION_TYPE_SIZES = ["small", "regular", "large"] as const;
+export type CaptionTypeSize = (typeof CAPTION_TYPE_SIZES)[number];
+
+export const CAPTION_ALIGNS = ["left", "center", "right"] as const;
+export type CaptionAlign = (typeof CAPTION_ALIGNS)[number];
+
+export const CAPTION_BODY_STYLES = ["prose", "list"] as const;
+export type CaptionBodyStyle = (typeof CAPTION_BODY_STYLES)[number];
 
 export const CAPTION_FONTS = [
   "Inter",
@@ -28,90 +50,110 @@ export function isCaptionFont(value: unknown): value is CaptionFont {
 
 export const CAPTION_ASSET_COUNT = 1;
 export const MAX_CAPTION_STORY_CHARS = 6_000;
-
-export const CAPTION_BASE_WIDTH = 1200;
-export const CAPTION_MIN_HEIGHT = 800;
-export const CAPTION_MAX_HEIGHT = 2400;
-export const CAPTION_MIN_FONT_SIZE = 16;
-export const CAPTION_MAX_FONT_SIZE = 48;
-export const CAPTION_DEFAULT_FONT_SIZE = 24;
-export const CAPTION_DEFAULT_PADDING = 40;
-export const CAPTION_LINE_HEIGHT = 1.5;
-
-/** Pull the first line up by half-leading so glyphs sit at the padding edge. */
-export const CAPTION_FIRST_LINE_SHIFT_EM = (1 - CAPTION_LINE_HEIGHT) / 2;
+export const CAPTION_DESIGN_WIDTH = 1080;
+export const CAPTION_EXPORT_SCALE = 2;
+export const CAPTION_MAX_EXPORT_HEIGHT = 16_000;
+export const CAPTION_MIN_TEXT_COLUMN = 160;
+export const CAPTION_TITLE_MAX = 400;
 
 export function normalizeCaptionStory(story: string): string {
   return story.replace(/\r\n/g, "\n").trim();
 }
 
-export type CaptionSpec = {
-  version: 1;
-  template: CaptionTemplate;
-  width: number;
-  height: number;
-  fontFamily: CaptionFont;
-  fontSize: number;
-  padding: number;
-  background: string;
-  textColor: string;
-  panelColor: string;
-  /** Bunny Storage path of the original photo used to regenerate the still. */
-  sourcePublicId?: string;
-  /** Derived CDN URL for the original photo. */
-  sourceMediaUrl?: string;
-  sourceWidth?: number | null;
-  sourceHeight?: number | null;
-};
-
-export const DEFAULT_CAPTION_SPEC: CaptionSpec = {
-  version: 1,
-  template: "side-by-side",
-  width: CAPTION_BASE_WIDTH,
-  height: CAPTION_MIN_HEIGHT,
-  fontFamily: "Inter",
-  fontSize: CAPTION_DEFAULT_FONT_SIZE,
-  padding: CAPTION_DEFAULT_PADDING,
-  background: "#121018",
-  textColor: "#f3eefc",
-  panelColor: "rgba(18, 16, 24, 0.82)",
-};
-
 export type CaptionPaletteId = "paper" | "ink";
 
 export const CAPTION_PALETTES: Record<
   CaptionPaletteId,
-  Pick<CaptionSpec, "background" | "textColor" | "panelColor">
+  { text: string; ground: string; panel: string }
 > = {
   paper: {
-    background: "#faf8ff",
-    textColor: "#1e1b2e",
-    panelColor: "rgba(250, 248, 255, 0.9)",
+    text: "#3a2418",
+    ground: "linear-gradient(to bottom, #f6f0e6, #e4c4ae)",
+    panel: "rgba(246, 240, 230, 0.92)",
   },
   ink: {
-    background: "#121018",
-    textColor: "#f3eefc",
-    panelColor: "rgba(18, 16, 24, 0.82)",
+    text: "#f3eefc",
+    ground: "#121018",
+    panel: "rgba(18, 16, 24, 0.82)",
   },
 };
 
-const HEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
-const RGBA =
-  /^rgba?\(\s*\d+(\.\d+)?\s*,\s*\d+(\.\d+)?\s*,\s*\d+(\.\d+)?(\s*,\s*(0|1|0?\.\d+))?\s*\)$/;
+export type CaptionSpec = {
+  version: 2;
+  width: typeof CAPTION_DESIGN_WIDTH;
+  palette: CaptionPaletteId;
+  fontFamily: CaptionFont;
+  typeSize: CaptionTypeSize;
+  padding: CaptionPadding;
+  title: string;
+  subtitle: string;
+  titleAlign: CaptionAlign;
+  bodyStyle: CaptionBodyStyle;
+  bodyAlign: CaptionAlign;
+  figurePlacement: CaptionFigurePlacement;
+  figureScale: CaptionFigureScale;
+  /** Bunny Storage path of the original photo. Empty when the poster has no figure. */
+  sourcePublicId: string;
+  /** Derived CDN URL for the original photo. Omitted on save when a new file is uploaded. */
+  sourceMediaUrl?: string;
+  sourceWidth: number | null;
+  sourceHeight: number | null;
+};
 
-function isCaptionTemplate(value: unknown): value is CaptionTemplate {
-  return (
-    typeof value === "string" &&
-    (CAPTION_TEMPLATES as readonly string[]).includes(value)
-  );
+export const DEFAULT_CAPTION_SPEC: CaptionSpec = {
+  version: 2,
+  width: CAPTION_DESIGN_WIDTH,
+  palette: "paper",
+  fontFamily: "Playfair",
+  typeSize: "regular",
+  padding: "regular",
+  title: "",
+  subtitle: "",
+  titleAlign: "center",
+  bodyStyle: "prose",
+  bodyAlign: "left",
+  figurePlacement: "corner-right",
+  figureScale: "medium",
+  sourcePublicId: "",
+  sourceMediaUrl: "",
+  sourceWidth: null,
+  sourceHeight: null,
+};
+
+const V1_TEMPLATES = [
+  "side-by-side",
+  "image-top",
+  "image-bottom",
+  "text-overlay",
+  "polaroid",
+] as const;
+
+type V1Template = (typeof V1_TEMPLATES)[number];
+
+const V1_PLACEMENT: Record<V1Template, CaptionFigurePlacement> = {
+  "side-by-side": "column-left",
+  "image-top": "band-top",
+  "image-bottom": "band-bottom",
+  "text-overlay": "overlay",
+  polaroid: "polaroid",
+};
+
+const PAPER_BACKGROUNDS = new Set(["#faf8ff", "#f6f0e6"]);
+
+function oneOf<T extends string>(
+  value: unknown,
+  options: readonly T[],
+  fallback: T,
+): T {
+  return typeof value === "string" &&
+    (options as readonly string[]).includes(value)
+    ? (value as T)
+    : fallback;
 }
 
-function isColor(value: unknown): value is string {
-  return typeof value === "string" && (HEX.test(value) || RGBA.test(value));
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
+function parseTitle(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return value.trim().replace(/\s+/g, " ").slice(0, CAPTION_TITLE_MAX);
 }
 
 function parseSourcePublicId(value: unknown): string {
@@ -121,6 +163,13 @@ function parseSourcePublicId(value: unknown): string {
   return id;
 }
 
+function parseSourceMediaUrl(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const url = value.trim();
+  if (!url || url.length > 2000) return "";
+  return url;
+}
+
 function parseOptionalDim(value: unknown): number | null {
   if (value == null || value === "") return null;
   const n = Math.round(Number(value));
@@ -128,72 +177,130 @@ function parseOptionalDim(value: unknown): number | null {
   return Math.min(n, 20_000);
 }
 
-export function parseCaptionSpec(raw: unknown): CaptionSpec {
-  if (raw == null || typeof raw !== "object" || Array.isArray(raw)) {
-    return { ...DEFAULT_CAPTION_SPEC };
+function typeSizeFromFont(size: number): CaptionTypeSize {
+  if (size <= 20) return "small";
+  if (size <= 32) return "regular";
+  return "large";
+}
+
+function paddingFromPx(px: number): CaptionPadding {
+  if (px <= 48) return "tight";
+  if (px <= 80) return "regular";
+  return "wide";
+}
+
+function paletteFromBackground(value: unknown): CaptionPaletteId {
+  if (typeof value !== "string") return "ink";
+  return PAPER_BACKGROUNDS.has(value.trim().toLowerCase()) ? "paper" : "ink";
+}
+
+function isV1Record(input: Record<string, unknown>): boolean {
+  if (input.version === 2) return false;
+  if (typeof input.figurePlacement === "string" && input.version !== 1) {
+    return false;
   }
-  const input = raw as Record<string, unknown>;
-  const fontFamily = isCaptionFont(input.fontFamily)
-    ? input.fontFamily
-    : DEFAULT_CAPTION_SPEC.fontFamily;
+  if (input.version === 1) return true;
+  return (
+    typeof input.template === "string" &&
+    (V1_TEMPLATES as readonly string[]).includes(input.template)
+  );
+}
+
+function sourceFields(input: Record<string, unknown>): Pick<
+  CaptionSpec,
+  "sourcePublicId" | "sourceMediaUrl" | "sourceWidth" | "sourceHeight"
+> {
   return {
-    version: 1,
-    template: isCaptionTemplate(input.template)
-      ? input.template
-      : DEFAULT_CAPTION_SPEC.template,
-    width: clamp(
-      Math.round(Number(input.width) || CAPTION_BASE_WIDTH),
-      640,
-      CAPTION_BASE_WIDTH,
-    ),
-    height: clamp(
-      Math.round(Number(input.height) || CAPTION_MIN_HEIGHT),
-      CAPTION_MIN_HEIGHT,
-      CAPTION_MAX_HEIGHT,
-    ),
-    fontFamily,
-    fontSize: clamp(
-      Math.round(Number(input.fontSize) || CAPTION_DEFAULT_FONT_SIZE),
-      CAPTION_MIN_FONT_SIZE,
-      CAPTION_MAX_FONT_SIZE,
-    ),
-    padding: clamp(
-      Math.round(Number(input.padding) || CAPTION_DEFAULT_PADDING),
-      16,
-      96,
-    ),
-    background: isColor(input.background)
-      ? input.background
-      : DEFAULT_CAPTION_SPEC.background,
-    textColor: isColor(input.textColor)
-      ? input.textColor
-      : DEFAULT_CAPTION_SPEC.textColor,
-    panelColor: isColor(input.panelColor)
-      ? input.panelColor
-      : DEFAULT_CAPTION_SPEC.panelColor,
     sourcePublicId: parseSourcePublicId(input.sourcePublicId),
-    sourceMediaUrl:
-      typeof input.sourceMediaUrl === "string" ? input.sourceMediaUrl : "",
+    sourceMediaUrl: parseSourceMediaUrl(input.sourceMediaUrl),
     sourceWidth: parseOptionalDim(input.sourceWidth),
     sourceHeight: parseOptionalDim(input.sourceHeight),
   };
 }
 
+function parseV1(input: Record<string, unknown>): CaptionSpec {
+  const template = oneOf(
+    input.template,
+    V1_TEMPLATES,
+    "side-by-side",
+  );
+  const fontSize = Math.round(Number(input.fontSize) || 24);
+  const padding = Math.round(Number(input.padding) || 40);
+  return {
+    ...DEFAULT_CAPTION_SPEC,
+    fontFamily: isCaptionFont(input.fontFamily)
+      ? input.fontFamily
+      : DEFAULT_CAPTION_SPEC.fontFamily,
+    typeSize: typeSizeFromFont(fontSize),
+    padding: paddingFromPx(padding),
+    palette: paletteFromBackground(input.background),
+    figurePlacement: V1_PLACEMENT[template],
+    ...sourceFields(input),
+  };
+}
+
+function parseV2(input: Record<string, unknown>): CaptionSpec {
+  return {
+    version: 2,
+    width: CAPTION_DESIGN_WIDTH,
+    palette: oneOf(input.palette, ["paper", "ink"] as const, "paper"),
+    fontFamily: isCaptionFont(input.fontFamily)
+      ? input.fontFamily
+      : DEFAULT_CAPTION_SPEC.fontFamily,
+    typeSize: oneOf(input.typeSize, CAPTION_TYPE_SIZES, "regular"),
+    padding: oneOf(input.padding, CAPTION_PADDINGS, "regular"),
+    title: parseTitle(input.title),
+    subtitle: parseTitle(input.subtitle),
+    titleAlign: oneOf(input.titleAlign, CAPTION_ALIGNS, "center"),
+    bodyStyle: oneOf(input.bodyStyle, CAPTION_BODY_STYLES, "prose"),
+    bodyAlign: oneOf(input.bodyAlign, CAPTION_ALIGNS, "left"),
+    figurePlacement: oneOf(
+      input.figurePlacement,
+      CAPTION_FIGURE_PLACEMENTS,
+      "corner-right",
+    ),
+    figureScale: oneOf(input.figureScale, CAPTION_FIGURE_SCALES, "medium"),
+    ...sourceFields(input),
+  };
+}
+
+export function parseCaptionSpec(raw: unknown): CaptionSpec {
+  if (raw == null || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...DEFAULT_CAPTION_SPEC };
+  }
+  const input = raw as Record<string, unknown>;
+  if (isV1Record(input)) return parseV1(input);
+  return parseV2(input);
+}
+
 export function captionPaletteId(spec: CaptionSpec): CaptionPaletteId {
-  return spec.background.toLowerCase() ===
-    CAPTION_PALETTES.paper.background.toLowerCase()
-    ? "paper"
-    : "ink";
+  return spec.palette;
 }
 
 export function specWithPalette(
   spec: CaptionSpec,
   palette: CaptionPaletteId,
 ): CaptionSpec {
-  return { ...spec, ...CAPTION_PALETTES[palette] };
+  return { ...spec, palette };
 }
 
-/** CSS stack for the live preview. Matches the story editor where names overlap. */
+export function figureScaleApplies(
+  placement: CaptionFigurePlacement,
+): boolean {
+  return (
+    placement.startsWith("corner-") ||
+    placement.startsWith("band-") ||
+    placement.startsWith("column-")
+  );
+}
+
+export function placementNeedsPhoto(
+  placement: CaptionFigurePlacement,
+): boolean {
+  return placement !== "none";
+}
+
+/** CSS stack for the live poster. Matches the story editor where names overlap. */
 export function captionFontFamily(family: CaptionFont): string {
   switch (family) {
     case "Playfair":

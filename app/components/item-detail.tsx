@@ -10,6 +10,8 @@ import {
   updateArchiveItem,
 } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { captionSourceFromItem } from "../lib/caption/assets";
+import { parseCaptionSpec } from "../lib/caption/types";
 import { itemMediaAssets } from "../lib/media-display";
 import { storyCardBlurb } from "../lib/story-content";
 import {
@@ -19,6 +21,7 @@ import {
 import { formatTagLabel } from "../lib/taxonomy";
 import type { ArchiveItem } from "../lib/types";
 import { BackButton } from "./back-button";
+import { CaptionStage } from "./caption-stage";
 import { CategoryTagPicker } from "./category-tag-picker";
 import { ComicReader } from "./comic-reader";
 import { ConfirmDialog } from "./confirm-dialog";
@@ -79,6 +82,8 @@ export function ItemDetail({ item }: ItemDetailProps) {
   const isStory = draft.mediaType === "story";
   const isComic = draft.mediaType === "comic";
   const isCaption = draft.mediaType === "caption";
+  const captionSpec = isCaption ? parseCaptionSpec(draft.captionSpec) : null;
+  const captionSource = isCaption ? captionSourceFromItem(draft) : null;
   const isGroup =
     !isVideo &&
     !isStory &&
@@ -323,9 +328,26 @@ export function ItemDetail({ item }: ItemDetailProps) {
                 className="absolute inset-0 h-full w-full"
                 onIndexChange={handleGroupIndexChange}
               />
+            ) : isCaption && captionSpec ? (
+              <CaptionStage
+                spec={captionSpec}
+                story={draft.bodyHtml ?? ""}
+                sourceUrl={captionSource?.mediaUrl ?? ""}
+                sourceWidth={
+                  captionSource && captionSource.width > 0
+                    ? captionSource.width
+                    : null
+                }
+                sourceHeight={
+                  captionSource && captionSource.height > 0
+                    ? captionSource.height
+                    : null
+                }
+                className="absolute inset-0"
+              />
             ) : (
               <ImageGroupCarousel
-                assets={isCaption ? mediaAssets.slice(0, 1) : mediaAssets}
+                assets={mediaAssets}
                 title={draft.name}
                 className="absolute inset-0 h-full w-full"
                 onIndexChange={handleGroupIndexChange}

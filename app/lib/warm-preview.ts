@@ -1,11 +1,13 @@
 "use client";
 
 import { seedItemCache } from "./api/archive-items";
+import { parseCaptionSpec } from "./caption/types";
 import { seedOcCache } from "./api/original-characters";
 import {
-  displayAssetSrc,
-  displayMediaSrc,
+  detailAssetSrc,
+  detailMediaSrc,
   itemMediaAssets,
+  originalMediaUrl,
   videoPlaybackCandidates,
   videoPreviewUrl,
 } from "./media-display";
@@ -33,9 +35,16 @@ export function warmArchiveItem(
     if (first) prefetchVideoUrl(first);
     return;
   }
-  prefetchMediaUrl(displayMediaSrc(item));
+  if (item.mediaType === "caption") {
+    const spec = parseCaptionSpec(item.captionSpec);
+    if (spec.figurePlacement !== "none" && spec.sourceMediaUrl) {
+      prefetchMediaUrl(originalMediaUrl(spec.sourceMediaUrl));
+    }
+    return;
+  }
+  prefetchMediaUrl(detailMediaSrc(item));
   const second = itemMediaAssets(item)[1];
-  if (second) prefetchMediaUrl(displayAssetSrc(second));
+  if (second) prefetchMediaUrl(detailAssetSrc(second));
 }
 
 export function warmOriginalCharacter(oc: OriginalCharacter): void {

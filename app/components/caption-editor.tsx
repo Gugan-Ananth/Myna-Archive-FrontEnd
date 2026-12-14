@@ -20,17 +20,37 @@ import {
 } from "../lib/api";
 import { captionSourceFromItem } from "../lib/caption/assets";
 import {
+  buildCaptionLayout,
+  captionExportHeight,
+  isCaptionExportTooTall,
+  type CaptionLayout,
+} from "../lib/caption/measures";
+import {
+  CAPTION_ALIGNS,
+  CAPTION_BODY_STYLES,
+  CAPTION_DESIGN_WIDTH,
+  CAPTION_FIGURE_PLACEMENTS,
+  CAPTION_FIGURE_SCALES,
   CAPTION_FONTS,
-  CAPTION_TEMPLATES,
+  CAPTION_PADDINGS,
+  CAPTION_TITLE_MAX,
+  CAPTION_TYPE_SIZES,
   MAX_CAPTION_STORY_CHARS,
   captionFontFamily,
-  captionPaletteId,
+  figureScaleApplies,
   parseCaptionSpec,
+  captionPaletteId,
+  placementNeedsPhoto,
   specWithPalette,
+  type CaptionAlign,
+  type CaptionBodyStyle,
+  type CaptionFigurePlacement,
+  type CaptionFigureScale,
   type CaptionFont,
+  type CaptionPadding,
   type CaptionPaletteId,
   type CaptionSpec,
-  type CaptionTemplate,
+  type CaptionTypeSize,
 } from "../lib/caption/types";
 import {
   batchUploadPercent,
@@ -54,7 +74,6 @@ import {
 } from "../lib/media-constraints";
 import { originalMediaUrl } from "../lib/media-display";
 import { CHOOSER_SCENE } from "../lib/stickers";
-import { useTheme } from "../lib/theme";
 import type { ArchiveItem } from "../lib/types";
 import { BackButton } from "./back-button";
 import { CaptionPreview } from "./caption-preview";
@@ -81,13 +100,70 @@ type CaptionEditorProps = {
   item?: ArchiveItem;
 };
 
-const TEMPLATE_LABEL: Record<CaptionTemplate, MessageKey> = {
-  "side-by-side": "captionTemplateSideBySide",
-  "image-top": "captionTemplateImageTop",
-  "image-bottom": "captionTemplateImageBottom",
-  "text-overlay": "captionTemplateOverlay",
-  polaroid: "captionTemplatePolaroid",
+const PLACEMENT_LABEL: Record<CaptionFigurePlacement, MessageKey> = {
+  "corner-right": "captionPlaceCornerRight",
+  "corner-left": "captionPlaceCornerLeft",
+  "corner-top-right": "captionPlaceCornerTopRight",
+  "corner-top-left": "captionPlaceCornerTopLeft",
+  "band-top": "captionPlaceBandTop",
+  "band-bottom": "captionPlaceBandBottom",
+  "column-left": "captionPlaceColumnLeft",
+  "column-right": "captionPlaceColumnRight",
+  overlay: "captionPlaceOverlay",
+  polaroid: "captionPlacePolaroid",
+  none: "captionPlaceNone",
 };
+
+const ALIGN_LABEL: Record<CaptionAlign, MessageKey> = {
+  left: "captionAlignLeft",
+  center: "captionAlignCenter",
+  right: "captionAlignRight",
+};
+
+const CHIP_ACTIVE =
+  "rounded-full px-3 py-1.5 text-sm font-medium transition-colors bg-primary text-primary-foreground shadow-sm";
+const CHIP_IDLE =
+  "rounded-full px-3 py-1.5 text-sm font-medium transition-colors border border-border bg-surface text-foreground hover:bg-accent-soft hover:text-primary";
+
+function OptionChips<T extends string>({
+  legend,
+  value,
+  options,
+  label,
+  disabled,
+  onPick,
+}: {
+  legend: string;
+  value: T;
+  options: readonly T[];
+  label: (option: T) => string;
+  disabled: boolean;
+  onPick: (option: T) => void;
+}) {
+  return (
+    <fieldset className="min-w-0">
+      <legend className="mb-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-foreground-muted">
+        {legend}
+      </legend>
+      <div className="flex flex-wrap gap-2">
+        {options.map((option) => {
+          const active = value === option;
+          return (
+            <button
+              key={option}
+              type="button"
+              disabled={disabled}
+              onClick={() => onPick(option)}
+              className={active ? CHIP_ACTIVE : CHIP_IDLE}
+            >
+              {label(option)}
+            </button>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
 
 const DROP_ZONE_CLASS = [
   "app-card app-card-interactive flex w-full max-w-xl flex-col items-center justify-center gap-2 rounded-2xl border border-dashed px-4 py-8 text-center shadow-sm transition-all sm:px-5 sm:py-10",
@@ -112,7 +188,6 @@ function sourceFromItem(item?: ArchiveItem): {
 
 export function CaptionEditor({ item }: CaptionEditorProps) {
   const { t } = useI18n();
-  const { theme } = useTheme();
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -133,13 +208,11 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
       : null,
   );
   const [story, setStory] = useState(item?.bodyHtml ?? "");
-  const [spec, setSpec] = useState<CaptionSpec>(() => {
-    if (item?.captionSpec) return parseCaptionSpec(item.captionSpec);
-    return specWithPalette(
-      parseCaptionSpec(null),
-      theme === "light" ? "paper" : "ink",
-    );
-  });
+  const [spec, setSpec] = useState<CaptionSpec>(() =>
+    parseCaptionSpec(item?.captionSpec ?? null),
+  );
+  const [composerOpen, setComposerOpen] = useState(() => Boolean(item));
+  const [exportHeight, setExportHeight] = useState<number | null>(null);
   const [name, setName] = useState(item?.name ?? "");
   const [description, setDescription] = useState(item?.description ?? "");
   const [rating, setRating] = useState(item?.rating ?? 5);
@@ -189,6 +262,7 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
     setSourceFile(file);
     setSourcePreview(previewUrl);
     setSourcePublicId("");
+    setComposerOpen(true);
     void captureImageDisplayMetadata(file).then((meta) => {
       setSourceMeta(meta);
     });
@@ -235,12 +309,14 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
     const form = new FormData();
     form.set("story", story.trim());
     form.set("spec", JSON.stringify(spec));
-    if (sourceFile) {
-      form.set("image", sourceFile);
-    } else if (sourcePreview) {
-      form.set("imageUrl", originalMediaUrl(sourcePreview));
-    } else {
-      throw new Error(t("captionNeedImage"));
+    if (spec.figurePlacement !== "none") {
+      if (sourceFile) {
+        form.set("image", sourceFile);
+      } else if (sourcePreview) {
+        form.set("imageUrl", originalMediaUrl(sourcePreview));
+      } else {
+        throw new Error(t("captionNeedImage"));
+      }
     }
     const response = await fetch("/api/caption/render", {
       method: "POST",
@@ -250,8 +326,12 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
     if (!response.ok) {
       let message = t("captionComposeFailed");
       try {
-        const body = (await response.json()) as { message?: string };
-        if (body.message) message = body.message;
+        const body = (await response.json()) as {
+          message?: string;
+          code?: string;
+        };
+        if (body.code === "caption-too-tall") message = t("captionStoryTooTall");
+        else if (body.message) message = body.message;
       } catch {
         /* keep fallback */
       }
@@ -286,11 +366,33 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
     };
   }
 
+  const sourceSize =
+    sourceMeta && sourceMeta.width > 0 && sourceMeta.height > 0
+      ? { width: sourceMeta.width, height: sourceMeta.height }
+      : null;
+  const estimateHeight = captionExportHeight(
+    buildCaptionLayout({
+      spec,
+      story,
+      source: sourceSize,
+      scale: 1,
+    }),
+    1,
+  );
+  const tooTall = isCaptionExportTooTall(exportHeight ?? estimateHeight);
+  const needsPhoto = placementNeedsPhoto(spec.figurePlacement);
+  const showComposer = composerOpen || hasSource;
+  const showFigureScale = figureScaleApplies(spec.figurePlacement);
+
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    if (!hasSource) {
+    if (placementNeedsPhoto(spec.figurePlacement) && !hasSource) {
       setError(t("captionNeedImage"));
+      return;
+    }
+    if (tooTall) {
+      setError(t("captionStoryTooTall"));
       return;
     }
     if (!story.trim()) {
@@ -365,13 +467,17 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
         );
       }
 
-      if (!nextSourcePublicId) {
+      if (placementNeedsPhoto(spec.figurePlacement) && !nextSourcePublicId) {
         throw new Error(t("captionNeedImage"));
       }
 
       setPhase("saving");
       setUploadLabel(t("savingToArchive"));
       setUploadPercent(100);
+      const keepSourceUrl =
+        !sourceFile &&
+        nextSourcePublicId === existing.publicId &&
+        Boolean(sourcePreview);
       const payload = {
         name: name.trim(),
         tags,
@@ -380,20 +486,24 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
         description: description.trim() || undefined,
         bodyHtml: story.trim(),
         captionSpec: {
-          version: spec.version,
-          template: spec.template,
-          width: spec.width,
-          height: spec.height,
+          version: 2,
+          width: CAPTION_DESIGN_WIDTH,
+          palette: spec.palette,
           fontFamily: spec.fontFamily,
-          fontSize: spec.fontSize,
+          typeSize: spec.typeSize,
           padding: spec.padding,
-          background: spec.background,
-          textColor: spec.textColor,
-          panelColor: spec.panelColor,
+          title: spec.title,
+          subtitle: spec.subtitle,
+          titleAlign: spec.titleAlign,
+          bodyStyle: spec.bodyStyle,
+          bodyAlign: spec.bodyAlign,
+          figurePlacement: spec.figurePlacement,
+          figureScale: spec.figureScale,
           sourcePublicId: nextSourcePublicId,
-          sourceWidth: nextSourceWidth || undefined,
-          sourceHeight: nextSourceHeight || undefined,
-        },
+          sourceMediaUrl: keepSourceUrl ? sourcePreview : "",
+          sourceWidth: nextSourceWidth,
+          sourceHeight: nextSourceHeight,
+        } satisfies CaptionSpec,
         assets: [composed],
       };
 
@@ -439,13 +549,19 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
 
   const canSubmit =
     Boolean(
-      hasSource &&
+      (!needsPhoto || hasSource) &&
         story.trim() &&
         name.trim() &&
         tags.length > 0 &&
         ratingValid &&
-        secondaryRatingValid,
+        secondaryRatingValid &&
+        !tooTall,
     ) && !busy;
+
+  function reportLayout(layout: CaptionLayout) {
+    const next = captionExportHeight(layout, 1);
+    setExportHeight((prev) => (prev === next ? prev : next));
+  }
 
   async function confirmDelete() {
     if (!item || deleting || savingBusy) return;
@@ -506,7 +622,7 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
         <h1 className="text-lg font-semibold tracking-tight text-foreground sm:text-xl">
           {t("navCaptions")}
         </h1>
-        {hasSource ? (
+        {showComposer ? (
           <p className="mt-0.5 text-sm text-foreground-muted">
             {item ? t("editCaption") : t("addACaption")}
           </p>
@@ -524,7 +640,7 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
         }}
       />
 
-      {!hasSource ? (
+      {!showComposer ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-3 pt-4 pb-16 sm:px-4">
           <button
             type="button"
@@ -570,6 +686,16 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
             disabled={busy}
             className="mt-3 max-w-xl"
           />
+          <button
+            type="button"
+            onClick={() => {
+              setSpec((current) => ({ ...current, figurePlacement: "none" }));
+              setComposerOpen(true);
+            }}
+            className="mt-4 text-sm font-medium text-primary hover:underline"
+          >
+            {t("captionWithoutPhoto")}
+          </button>
           {error ? (
             <div className="mt-4 max-w-xl">
               <StatusCallout title={error} compact />
@@ -597,11 +723,8 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
                 imageUrl={sourcePreview || null}
                 story={story}
                 spec={spec}
-                sourceSize={
-                  sourceMeta && sourceMeta.width && sourceMeta.height
-                    ? { width: sourceMeta.width, height: sourceMeta.height }
-                    : null
-                }
+                sourceSize={sourceSize}
+                onLayout={reportLayout}
               />
               <div className="flex flex-wrap gap-2">
                 <button
@@ -613,9 +736,48 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
                   {t("captionChangeSource")}
                 </button>
               </div>
+              {needsPhoto && !hasSource ? (
+                <p className="text-sm text-danger">{t("captionNeedImage")}</p>
+              ) : null}
             </div>
 
             <div className="flex min-w-0 flex-col gap-6">
+              <label className="flex min-w-0 flex-col gap-1">
+                <span className="text-xs font-semibold uppercase tracking-[0.14em] text-foreground-muted">
+                  {t("captionTitle")}
+                </span>
+                <input
+                  value={spec.title}
+                  disabled={busy}
+                  maxLength={CAPTION_TITLE_MAX}
+                  onChange={(event) =>
+                    setSpec((current) => ({
+                      ...current,
+                      title: event.target.value,
+                    }))
+                  }
+                  placeholder={t("captionTitlePlaceholder")}
+                  className="h-10 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-ring/25 disabled:opacity-60"
+                />
+              </label>
+              <label className="flex min-w-0 flex-col gap-1">
+                <span className="text-xs font-semibold uppercase tracking-[0.14em] text-foreground-muted">
+                  {t("captionSubtitle")}
+                </span>
+                <input
+                  value={spec.subtitle}
+                  disabled={busy}
+                  maxLength={CAPTION_TITLE_MAX}
+                  onChange={(event) =>
+                    setSpec((current) => ({
+                      ...current,
+                      subtitle: event.target.value,
+                    }))
+                  }
+                  placeholder={t("captionSubtitlePlaceholder")}
+                  className="h-10 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-ring/25 disabled:opacity-60"
+                />
+              </label>
               <label className="flex min-w-0 flex-col gap-1">
                 <span className="text-xs font-semibold uppercase tracking-[0.14em] text-foreground-muted">
                   {t("captionStory")}
@@ -636,34 +798,109 @@ export function CaptionEditor({ item }: CaptionEditorProps) {
                     max: MAX_CAPTION_STORY_CHARS,
                   })}
                 </span>
+                {tooTall ? (
+                  <span className="text-sm text-danger">{t("captionStoryTooTall")}</span>
+                ) : null}
               </label>
 
-              <fieldset className="min-w-0">
-                <legend className="mb-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-foreground-muted">
-                  {t("captionTemplate")}
-                </legend>
-                <div className="flex flex-wrap gap-2">
-                  {CAPTION_TEMPLATES.map((template) => {
-                    const active = spec.template === template;
-                    return (
-                      <button
-                        key={template}
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setSpec((current) => ({ ...current, template }))}
-                        className={[
-                          "rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
-                          active
-                            ? "bg-primary text-primary-foreground shadow-sm"
-                            : "border border-border bg-surface text-foreground hover:bg-accent-soft hover:text-primary",
-                        ].join(" ")}
-                      >
-                        {t(TEMPLATE_LABEL[template])}
-                      </button>
-                    );
-                  })}
-                </div>
-              </fieldset>
+              <OptionChips
+                legend={t("captionFigure")}
+                value={spec.figurePlacement}
+                options={CAPTION_FIGURE_PLACEMENTS}
+                disabled={busy}
+                label={(placement) => t(PLACEMENT_LABEL[placement])}
+                onPick={(figurePlacement) =>
+                  setSpec((current) => ({ ...current, figurePlacement }))
+                }
+              />
+              {showFigureScale ? (
+                <OptionChips
+                  legend={t("captionFigureScale")}
+                  value={spec.figureScale}
+                  options={CAPTION_FIGURE_SCALES}
+                  disabled={busy}
+                  label={(scale) =>
+                    t(
+                      scale === "small"
+                        ? "captionSizeSmall"
+                        : scale === "large"
+                          ? "captionSizeLarge"
+                          : "captionSizeRegular",
+                    )
+                  }
+                  onPick={(figureScale: CaptionFigureScale) =>
+                    setSpec((current) => ({ ...current, figureScale }))
+                  }
+                />
+              ) : null}
+              <OptionChips
+                legend={t("captionPadding")}
+                value={spec.padding}
+                options={CAPTION_PADDINGS}
+                disabled={busy}
+                label={(padding) =>
+                  t(
+                    padding === "tight"
+                      ? "captionPaddingTight"
+                      : padding === "wide"
+                        ? "captionPaddingWide"
+                        : "captionPaddingRegular",
+                  )
+                }
+                onPick={(padding: CaptionPadding) =>
+                  setSpec((current) => ({ ...current, padding }))
+                }
+              />
+              <OptionChips
+                legend={t("captionTypeSize")}
+                value={spec.typeSize}
+                options={CAPTION_TYPE_SIZES}
+                disabled={busy}
+                label={(size) =>
+                  t(
+                    size === "small"
+                      ? "captionSizeSmall"
+                      : size === "large"
+                        ? "captionSizeLarge"
+                        : "captionSizeRegular",
+                  )
+                }
+                onPick={(typeSize: CaptionTypeSize) =>
+                  setSpec((current) => ({ ...current, typeSize }))
+                }
+              />
+              <OptionChips
+                legend={t("captionTitleAlign")}
+                value={spec.titleAlign}
+                options={CAPTION_ALIGNS}
+                disabled={busy}
+                label={(align) => t(ALIGN_LABEL[align])}
+                onPick={(titleAlign: CaptionAlign) =>
+                  setSpec((current) => ({ ...current, titleAlign }))
+                }
+              />
+              <OptionChips
+                legend={t("captionBodyStyle")}
+                value={spec.bodyStyle}
+                options={CAPTION_BODY_STYLES}
+                disabled={busy}
+                label={(style) =>
+                  t(style === "list" ? "captionBodyList" : "captionBodyProse")
+                }
+                onPick={(bodyStyle: CaptionBodyStyle) =>
+                  setSpec((current) => ({ ...current, bodyStyle }))
+                }
+              />
+              <OptionChips
+                legend={t("captionBodyAlign")}
+                value={spec.bodyAlign}
+                options={CAPTION_ALIGNS}
+                disabled={busy}
+                label={(align) => t(ALIGN_LABEL[align])}
+                onPick={(bodyAlign: CaptionAlign) =>
+                  setSpec((current) => ({ ...current, bodyAlign }))
+                }
+              />
 
               <fieldset className="min-w-0">
                 <legend className="mb-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-foreground-muted">
